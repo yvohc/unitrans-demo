@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="scroll-smooth">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UniTrans V18.0 | 正式營運版</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;700&family=Inter:wght@400;600;800&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+
+        .serif {
+            font-family: 'Noto Serif TC', serif;
+        }
+
+        select {
+            background: #1e293b;
+            color: white;
+            border: 1px solid #334155;
+            padding: 12px;
+            border-radius: 8px;
+            width: 100%;
+            outline: none;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        .loader {
+            border: 3px solid rgba(255, 255, 255, 0.1);
+            border-top: 3px solid #10b981;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+            display: inline-block;
+        }
+
+        @keyframes spin {
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+    </style>
+</head>
+
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <nav class="h-16 bg-slate-950 border-b border-slate-800 flex items-center justify-between px-6 shrink-0 z-50">
+        <div class="flex items-center gap-3">
+            <div
+                class="w-10 h-10 bg-emerald-600 rounded-xl flex items-center justify-center text-white font-bold text-xl">
+                <i class="fas fa-database"></i>
+            </div>
+            <div>
+                <h1 class="font-bold text-lg text-white">UniTrans <span class="text-emerald-500">Live</span></h1>
+                <p class="text-[10px] text-slate-400 font-mono tracking-widest">Connected to Supabase</p>
+            </div>
+        </div>
+        <div id="connectionStatus"
+            class="text-xs font-mono text-slate-500 flex items-center gap-2 bg-slate-900 px-3 py-1 rounded-full border border-slate-800">
+            <div class="loader"></div> Checking...
+        </div>
+    </nav>
+
+    <div class="flex flex-1 overflow-hidden">
+        <aside
+            class="w-80 bg-slate-900 border-r border-slate-800 flex flex-col shrink-0 overflow-y-auto z-40 p-6 space-y-8">
+            <div>
+                <label class="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">1.
+                    University</label>
+                <select id="schoolSelect" onchange="App.actions.selectSchool()">
+                    <option value="">Loading...</option>
+                </select>
+            </div>
+            <div id="deptSection" class="opacity-50 pointer-events-none">
+                <label class="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">2.
+                    Department</label>
+                <select id="deptSelect" onchange="App.actions.selectDept()">
+                    <option value="">Select University First</option>
+                </select>
+            </div>
+            <div id="subjectSection" class="hidden">
+                <label class="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">3. Subjects</label>
+                <div id="subjectList" class="space-y-2"></div>
+            </div>
+        </aside>
+
+        <main id="mainContainer" class="flex-1 bg-slate-950 overflow-y-auto relative scroll-smooth p-10">
+            <div id="welcomeState" class="h-full flex flex-col items-center justify-center text-slate-600 text-center">
+                <i class="fas fa-server text-7xl opacity-20 mb-6"></i>
+                <h2 class="text-2xl font-bold text-slate-400 mb-2">請選擇學校</h2>
+                <p class="text-sm text-slate-500">資料庫連線成功，請從左側開始操作。</p>
+            </div>
+
+            <div id="lectureView" class="hidden max-w-5xl mx-auto pb-40">
+                <header class="mb-10 border-b border-slate-800 pb-6">
+                    <h1 id="lecTitle" class="text-4xl font-bold text-white mb-4 serif"></h1>
+                </header>
+                <article id="lecBody" class="text-slate-300 leading-loose serif mb-12"></article>
+                <section class="bg-slate-900 rounded-2xl p-8 border border-slate-800">
+                    <h3 class="text-xl font-bold text-white mb-6"><i class="fas fa-list-ul text-emerald-500 mr-2"></i>
+                        歷屆考題 (Supabase)</h3>
+                    <div id="quizContainer" class="space-y-4"></div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // ★★★ 請填入您的資訊 (記得用 sb_publishable 開頭的 Key!) ★★★
+        const SUPABASE_URL = 'https://lwrfamllhadjjofhphwe.supabase.co/';
+        const SUPABASE_KEY = 'sb_publishable_u5QEhqkZuBBKwSexIUv3eA_aEb6v_oh';
+
+        let db;
+
+        const App = {
+            async init() {
+                const status = document.getElementById('connectionStatus');
+                const sel = document.getElementById('schoolSelect');
+
+                if (!SUPABASE_URL.includes('https') || SUPABASE_KEY.length < 10) {
+                    status.innerHTML = '<span class="text-red-500">請填寫 URL 和 Key</span>';
+                    alert("請先在 index.html 填入資訊！");
+                    return;
+                }
+
+                try {
+                    db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+                } catch (e) {
+                    console.error("Init Failed:", e);
+                    return;
+                }
+
+                // 讀取學校列表
+                const { data: universities, error } = await db.from('universities').select('*');
+
+                if (error) {
+                    console.error("DB Error:", error);
+                    status.innerHTML = '<span class="text-red-500">連線被拒 (請檢查 Key 是否為 publishable)</span>';
+                    return;
+                }
+
+                status.innerHTML = '<span class="text-emerald-400"><i class="fas fa-wifi"></i> 連線正常</span>';
+
+                sel.innerHTML = '<option value="">請選擇目標學校...</option>';
+                if (universities && universities.length > 0) {
+                    universities.forEach(uni => {
+                        const opt = document.createElement('option');
+                        opt.value = uni.id;
+                        opt.textContent = uni.name;
+                        sel.appendChild(opt);
+                    });
+                } else {
+                    sel.innerHTML = '<option value="">資料庫無資料 (請執行 SQL)</option>';
+                }
+            },
+
+            actions: {
+                async selectSchool() {
+                    const uniId = document.getElementById('schoolSelect').value;
+                    const deptSel = document.getElementById('deptSelect');
+                    const deptSec = document.getElementById('deptSection');
+
+                    deptSel.innerHTML = '<option value="">讀取中...</option>';
+                    deptSel.disabled = true;
+                    document.getElementById('welcomeState').classList.remove('hidden');
+                    document.getElementById('lectureView').classList.add('hidden');
+
+                    if (uniId) {
+                        const { data: depts } = await db.from('departments').select('*').eq('university_id', uniId);
+                        deptSel.innerHTML = '<option value="">請選擇科系...</option>';
+                        if (depts && depts.length > 0) {
+                            depts.forEach(d => {
+                                const opt = document.createElement('option');
+                                opt.value = d.id;
+                                opt.textContent = d.name;
+                                deptSel.appendChild(opt);
+                            });
+                            deptSel.disabled = false;
+                            deptSec.classList.remove('opacity-50', 'pointer-events-none');
+                        } else {
+                            deptSel.innerHTML = '<option>無科系資料</option>';
+                        }
+                    }
+                },
+
+                // ... (前面代碼不變)
+
+                // V20.0 更新：支援顯示「考試範圍」與「簡章年份」
+                async loadSubject(subId, subName, domain) {
+                    document.getElementById('welcomeState').classList.add('hidden');
+                    document.getElementById('lectureView').classList.remove('hidden');
+                    document.getElementById('lecTitle').innerText = subName;
+                    document.getElementById('domainBadge').innerText = domain || 'GENERAL';
+
+                    // ★ 1. 先抓取考科的詳細資訊 (Scope) ★
+                    const { data: subjectInfo } = await db.from('subjects').select('exam_scope, brochure_year').eq('id', subId).single();
+
+                    // ★ 2. 顯示考試範圍提示框 ★
+                    const contentArea = document.getElementById('dynamicContent');
+                    const scopeHtml = subjectInfo && subjectInfo.exam_scope ?
+                        `<div class="bg-yellow-900/20 border-l-4 border-yellow-500 p-4 mb-8 rounded-r">
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-yellow-500 font-bold text-sm"><i class="fas fa-exclamation-triangle mr-2"></i> ${subjectInfo.brochure_year || '113'}年考試範圍</span>
+            </div>
+            <p class="text-slate-300 text-sm leading-relaxed">${subjectInfo.exam_scope}</p>
+         </div>`
+                        : '';
+
+                    // ... (後續抓取 chapters 和 questions 的邏輯保持不變) ...
+                    // 將 scopeHtml 插入到內容最上方
+                    contentArea.innerHTML = scopeHtml + '<div class="text-center py-10"><div class="loader"></div> 載入詳細教材中...</div>';
+
+                    // ... (繼續執行 V19 的抓取章節與題目邏輯) ...
+                },
+
+                async loadSubject(subId, subName) {
+                    document.getElementById('welcomeState').classList.add('hidden');
+                    document.getElementById('lectureView').classList.remove('hidden');
+                    document.getElementById('lecTitle').innerText = subName;
+                    document.getElementById('lecBody').innerHTML = `<p class="text-lg text-slate-400">正在從雲端載入 ${subName} 的詳細內容...</p>`;
+
+                    const qContainer = document.getElementById('quizContainer');
+                    qContainer.innerHTML = '<div class="loader"></div>';
+
+                    const { data: questions } = await db.from('questions').select('*').eq('subject_id', subId);
+
+                    qContainer.innerHTML = '';
+                    if (questions && questions.length > 0) {
+                        questions.forEach(q => {
+                            qContainer.innerHTML += `
+                                <div class="bg-slate-800/50 p-6 rounded-xl border border-slate-700 mb-4 animate-in fade-in">
+                                    <div class="text-xs text-slate-500 mb-2">${q.year || '--'}年 | ${q.source || '未知'}</div>
+                                    <h4 class="text-lg font-bold text-slate-200 mb-4">${q.q_text}</h4>
+                                    <div class="text-sm text-emerald-400 bg-emerald-950/30 p-4 rounded border border-emerald-900/50">
+                                        <strong>Ans:</strong> ${q.a_text}<br>
+                                        <span class="text-slate-400 mt-1 block">${q.d_text || ''}</span>
+                                    </div>
+                                </div>`;
+                        });
+                        if (window.renderMathInElement) renderMathInElement(qContainer);
+                    } else {
+                        qContainer.innerHTML = '<div class="text-slate-500 text-center py-8">目前無題目 (請至 Supabase 新增)</div>';
+                    }
+                }
+            }
+        };
+
+        window.onload = () => App.init();
+    </script>
+</body>
+
+</html>
